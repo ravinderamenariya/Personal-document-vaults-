@@ -21,32 +21,22 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '9.3.1'
-
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android SDK 37
-        run: |
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+      - name: Accept Android SDK Licenses
+        run: yes | sdkmanager --licenses || true
 
-      - name: Create Debug Keystore
+      - name: Install Android SDK
         run: |
-          keytool -genkeypair -v \
-            -keystore debug.keystore \
-            -storepass android \
-            -alias androiddebugkey \
-            -keypass android \
-            -keyalg RSA \
-            -keysize 2048 \
-            -validity 10000 \
-            -dname "CN=Android Debug,O=Android,C=US"
+          sdkmanager "platform-tools" \
+            "platforms;android-37" \
+            "build-tools;37.0.0"
 
       - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle --version
+          gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
