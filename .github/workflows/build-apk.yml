@@ -1,11 +1,10 @@
-
-name: Career Vault - Final APK Build
+name: Career Vault APK Build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,109 +17,50 @@ jobs:
   build:
     name: Build Career Vault APK
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
-      - name: Checkout Repository
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
+      # This action accepts Android SDK licences itself.
+      # API 37 with minorApiLevel 0 is packaged as android-37.0.
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.0 build-tools;37.0.0'
 
-      - name: Locate Android SDK Manager
-        id: sdk
-        shell: bash
-        run: |
-          set -e
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-
-          if [ -z "$SDK_ROOT" ]; then
-            echo "ERROR: Android SDK location not found"
-            exit 1
-          fi
-
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" \
-            -type f -name sdkmanager 2>/dev/null \
-            | sort -V | tail -n 1)"
-
-          if [ -z "$SDKMANAGER" ]; then
-            echo "ERROR: sdkmanager not found"
-            exit 1
-          fi
-
-          echo "sdk_root=$SDK_ROOT" >> "$GITHUB_OUTPUT"
-          echo "sdkmanager=$SDKMANAGER" >> "$GITHUB_OUTPUT"
-
-          echo "SDK location verified"
-
-      - name: Accept Android SDK Licenses
-        shell: bash
-        env:
-          SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
-          SDKMANAGER: ${{ steps.sdk.outputs.sdkmanager }}
-        run: |
-          set +e
-
-          yes | "$SDKMANAGER" \
-            --sdk_root="$SDK_ROOT" --licenses
-
-          SDK_STATUS=${PIPESTATUS[1]}
-          set -e
-
-          if [ "$SDK_STATUS" -ne 0 ]; then
-            echo "Android SDK license acceptance failed"
-            exit "$SDK_STATUS"
-          fi
-
-          echo "SDK licenses accepted"
-
-      - name: Install Android SDK 37
-        shell: bash
-        env:
-          SDK_ROOT: ${{ steps.sdk.outputs.sdk_root }}
-          SDKMANAGER: ${{ steps.sdk.outputs.sdkmanager }}
-        run: |
-          set -e
-
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            "platform-tools" \
-            "platforms;android-37" \
-            "build-tools;37.0.0"
-
-      - name: Setup Gradle 9.3.1
+      # This repository contains gradle-wrapper.properties only;
+      # gradlew and gradle-wrapper.jar are absent, so install Gradle directly.
+      - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
 
-      - name: Verify Project Files
+      - name: Check required project files
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           test -f settings.gradle.kts
           test -f build.gradle.kts
           test -f app/build.gradle.kts
           test -f gradle/libs.versions.toml
           test -f gradle/wrapper/gradle-wrapper.properties
           test -f app/src/main/AndroidManifest.xml
+          echo "Project files are present."
 
-          echo "All required project files found"
-
-      - name: Generate Debug Keystore
+      - name: Create debug signing key
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           if [ ! -f debug.keystore ]; then
-            keytool -genkeypair \
-              -v \
+            keytool -genkeypair -v \
               -keystore debug.keystore \
               -storepass android \
               -alias androiddebugkey \
@@ -130,39 +70,33 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
+          test -s debug.keystore
 
-          test -f debug.keystore
-
-      - name: Verify Gradle Version
-        run: gradle --version
-
-      - name: Build Debug APK
+      - name: Build debug APK
         shell: bash
         run: |
-          set -o pipefail
-
+          set -euo pipefail
+          gradle --version
           gradle :app:assembleDebug \
             --no-daemon \
+            --no-configuration-cache \
             --stacktrace \
             --max-workers=2
 
-      - name: Verify APK
+      - name: Verify APK exists
         shell: bash
         run: |
-          set -e
-
+          set -euo pipefail
           APK="app/build/outputs/apk/debug/app-debug.apk"
-
           if [ ! -s "$APK" ]; then
-            echo "ERROR: APK not generated"
-            find app/build/outputs -type f 2>/dev/null || true
+            echo "ERROR: Expected APK was not created: $APK"
+            find app/build/outputs -type f -maxdepth 6 -print 2>/dev/null || true
             exit 1
           fi
-
-          echo "APK BUILD SUCCESSFUL"
+          echo "APK created successfully:"
           ls -lh "$APK"
 
-      - name: Upload Final APK
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
           name: Career-Vault-APK
