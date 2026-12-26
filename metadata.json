@@ -1,0 +1,6 @@
+{
+  "name": "Career Vault",
+  "description": "Organize resumes, certificates, and career documents securely with offline Room caching, SAF document picking, and Firebase cloud sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

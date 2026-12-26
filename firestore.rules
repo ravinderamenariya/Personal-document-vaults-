@@ -1,0 +1,152 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(category) {
+      return category in [
+        'RESUME',
+        'CERTIFICATE',
+        'COVER_LETTER',
+        'OFFER_LETTER',
+        'TRANSCRIPT',
+        'PORTFOLIO',
+        'OTHER'
+      ];
+    }
+
+    function isValidCredentialStatus(status) {
+      return status in ['ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'ARCHIVED'];
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 100 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('targetRole' in data) || (data.targetRole is string && data.targetRole.size() <= 100)) &&
+        (!('headline' in data) || (data.headline is string && data.headline.size() <= 160)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidVaultDocument(data, userId) {
+      return data.userId is string &&
+        data.userId == userId &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 120 &&
+        data.category is string &&
+        isValidCategory(data.category) &&
+        data.fileName is string &&
+        data.fileName.size() >= 1 &&
+        data.fileName.size() <= 200 &&
+        data.mimeType is string &&
+        data.mimeType.size() >= 1 &&
+        data.mimeType.size() <= 120 &&
+        data.fileSizeBytes is int &&
+        data.fileSizeBytes >= 0 &&
+        data.fileSizeBytes <= 524288000 &&
+        (!('localFilePath' in data) || (data.localFilePath is string && data.localFilePath.size() <= 500)) &&
+        (!('sourceUri' in data) || (data.sourceUri is string && data.sourceUri.size() <= 600)) &&
+        (!('issuer' in data) || (data.issuer is string && data.issuer.size() <= 120)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('tags' in data) || (data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string))) &&
+        data.pinned is bool &&
+        data.credentialStatus is string &&
+        isValidCredentialStatus(data.credentialStatus) &&
+        (!('issuedDate' in data) || (data.issuedDate is string && data.issuedDate.size() <= 32)) &&
+        (!('expiryDate' in data) || (data.expiryDate is string && data.expiryDate.size() <= 32)) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    // Owner-only user profile (PII email strictly restricted to owner)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'targetRole', 'headline', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'targetRole', 'headline', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Owner-only vault documents subcollection
+      match /documents/{documentId} {
+        allow get: if isOwner(userId) && isValidId(documentId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(documentId) &&
+          incoming().keys().hasAll(['userId', 'title', 'category', 'fileName', 'mimeType', 'fileSizeBytes', 'pinned', 'credentialStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly([
+            'userId', 'title', 'category', 'fileName', 'mimeType', 'fileSizeBytes',
+            'localFilePath', 'sourceUri', 'issuer', 'notes', 'tags',
+            'pinned', 'credentialStatus', 'issuedDate', 'expiryDate',
+            'createdAt', 'updatedAt'
+          ]) &&
+          isValidVaultDocument(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(documentId) &&
+          isValidVaultDocument(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            // Action: Edit metadata or attachment details
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'category', 'fileName', 'mimeType', 'fileSizeBytes',
+              'localFilePath', 'sourceUri', 'issuer', 'notes', 'tags',
+              'pinned', 'credentialStatus', 'issuedDate', 'expiryDate',
+              'updatedAt'
+            ]) ||
+            // Action: Quick pin toggle
+            incoming().diff(existing()).affectedKeys().hasOnly(['pinned', 'updatedAt']) ||
+            // Action: Credential status update
+            incoming().diff(existing()).affectedKeys().hasOnly(['credentialStatus', 'updatedAt'])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(documentId);
+      }
+    }
+  }
+}

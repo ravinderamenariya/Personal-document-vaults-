@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated owner profile and career goal settings for Career Vault.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID owning this profile."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User full display name (1-100 chars)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional owner email address isolated to the authenticated owner."
+        },
+        "targetRole": {
+          "type": "string",
+          "description": "Optional target career role title (0-100 chars)."
+        },
+        "headline": {
+          "type": "string",
+          "description": "Optional short career headline (0-160 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "VaultDocument": {
+      "title": "VaultDocument",
+      "description": "Career document metadata record synced between local Room cache and Firestore.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "title": {
+          "type": "string",
+          "description": "Document display title (1-120 chars)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["RESUME", "CERTIFICATE", "COVER_LETTER", "OFFER_LETTER", "TRANSCRIPT", "PORTFOLIO", "OTHER"],
+          "description": "Career document category."
+        },
+        "fileName": {
+          "type": "string",
+          "description": "Original file name selected via SAF (1-200 chars)."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the stored file (1-120 chars)."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "File size in bytes (0-524288000)."
+        },
+        "localFilePath": {
+          "type": "string",
+          "description": "Optional app-private local path for offline viewing (0-500 chars)."
+        },
+        "sourceUri": {
+          "type": "string",
+          "description": "Optional original SAF persistable URI string (0-600 chars)."
+        },
+        "issuer": {
+          "type": "string",
+          "description": "Optional issuing organization or company (0-120 chars)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes (0-1000 chars)."
+        },
+        "tags": {
+          "type": "array",
+          "description": "Optional bounded list of up to 10 short tag strings."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the document is pinned to quick access."
+        },
+        "credentialStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "ARCHIVED"],
+          "description": "Lifecycle status of the career document or credential."
+        },
+        "issuedDate": {
+          "type": "string",
+          "description": "Optional ISO date string YYYY-MM-DD."
+        },
+        "expiryDate": {
+          "type": "string",
+          "description": "Optional ISO date string YYYY-MM-DD."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "category", "fileName", "mimeType", "fileSizeBytes", "pinned", "credentialStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only career profile metadata document."
+    },
+    "/users/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/VaultDocument" },
+      "description": "Owner-only synced career document metadata records."
+    }
+  }
+}
