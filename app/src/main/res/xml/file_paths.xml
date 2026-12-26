@@ -3,4 +3,7 @@
     <files-path
         name="vault_docs"
         path="vault_docs/" />
+    <files-path
+        name="vault_gallery"
+        path="vault_gallery/" />
 </paths>

@@ -28,6 +28,11 @@ service cloud.firestore {
 
     function isValidCategory(category) {
       return category in [
+        'AADHAAR',
+        'PAN_CARD',
+        'MARKSHEET',
+        'PASSPORT',
+        'ID_PROOF',
         'RESUME',
         'CERTIFICATE',
         'COVER_LETTER',

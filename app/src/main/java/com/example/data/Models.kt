@@ -7,6 +7,11 @@ import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 enum class DocumentCategory(val displayLabel: String) {
+    AADHAAR("Aadhaar Card"),
+    PAN_CARD("PAN Card"),
+    MARKSHEET("Marksheet"),
+    PASSPORT("Passport"),
+    ID_PROOF("ID Proof"),
     RESUME("Resume"),
     CERTIFICATE("Certificate"),
     COVER_LETTER("Cover Letter"),
@@ -45,6 +50,17 @@ enum class SyncState {
     }
 }
 
+enum class SuggestionState {
+    PENDING,
+    APPROVED,
+    IGNORED;
+
+    companion object {
+        fun fromRaw(raw: String?): SuggestionState =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -73,6 +89,56 @@ data class VaultDocument(
     val createdAtMillis: Long = 0L,
     val updatedAtMillis: Long = 0L,
     val hasRemoteRecord: Boolean = false,
+    // Strictly on-device local fields (NEVER uploaded to Firestore)
+    val ocrText: String? = null,
+    val maskedNumber: String? = null,
+)
+
+data class PersonalGalleryItem(
+    val id: String,
+    val userId: String,
+    val title: String,
+    val localFilePath: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val category: DocumentCategory = DocumentCategory.OTHER,
+    val ocrText: String? = null,
+    val createdAtMillis: Long = 0L,
+)
+
+data class SuggestedDocument(
+    val id: String,
+    val userId: String,
+    val sourceUri: String,
+    val fileName: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val detectedCategory: DocumentCategory,
+    val suggestedTitle: String,
+    val confidence: Float,
+    val detectedIssuer: String? = null,
+    val state: SuggestionState = SuggestionState.PENDING,
+    val foundAtMillis: Long = 0L,
+)
+
+data class AiAnalysisResult(
+    val category: DocumentCategory,
+    val confidence: Float,
+    val suggestedTitle: String,
+    val issuer: String? = null,
+    val maskedNumber: String? = null,
+    val extractedText: String = "",
+    val tags: List<String> = emptyList(),
+    val issuedDate: String? = null,
+    val expiryDate: String? = null,
+)
+
+data class ChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String,
+    val matchedDocumentIds: List<String> = emptyList(),
+    val timestampMillis: Long = System.currentTimeMillis(),
 )
 
 @Keep
@@ -127,6 +193,10 @@ data class VaultDraft(
     val credentialStatus: CredentialStatus = CredentialStatus.ACTIVE,
     val issuedDate: String = "",
     val expiryDate: String = "",
+    // On-device only
+    val ocrText: String? = null,
+    val maskedNumber: String? = null,
+    val aiConfidence: Float = 0f,
 )
 
 fun FirestoreVaultDocument.toDomain(): VaultDocument {

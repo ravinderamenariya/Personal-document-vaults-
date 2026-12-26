@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "vault_documents")
@@ -35,6 +37,37 @@ data class VaultDocumentEntity(
     val createdAtMillis: Long,
     val updatedAtMillis: Long,
     val hasRemoteRecord: Boolean,
+    val ocrText: String? = null,
+    val maskedNumber: String? = null,
+)
+
+@Entity(tableName = "personal_gallery")
+data class PersonalGalleryEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val title: String,
+    val localFilePath: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val category: String,
+    val ocrText: String?,
+    val createdAtMillis: Long,
+)
+
+@Entity(tableName = "suggested_documents")
+data class SuggestedDocumentEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val sourceUri: String,
+    val fileName: String,
+    val mimeType: String,
+    val fileSizeBytes: Long,
+    val detectedCategory: String,
+    val suggestedTitle: String,
+    val confidence: Float,
+    val detectedIssuer: String?,
+    val state: String,
+    val foundAtMillis: Long,
 )
 
 fun VaultDocumentEntity.toDomain(): VaultDocument {
@@ -65,6 +98,8 @@ fun VaultDocumentEntity.toDomain(): VaultDocument {
         createdAtMillis = createdAtMillis,
         updatedAtMillis = updatedAtMillis,
         hasRemoteRecord = hasRemoteRecord,
+        ocrText = ocrText,
+        maskedNumber = maskedNumber,
     )
 }
 
@@ -90,6 +125,62 @@ fun VaultDocument.toEntity(): VaultDocumentEntity = VaultDocumentEntity(
     createdAtMillis = createdAtMillis,
     updatedAtMillis = updatedAtMillis,
     hasRemoteRecord = hasRemoteRecord,
+    ocrText = ocrText,
+    maskedNumber = maskedNumber,
+)
+
+fun PersonalGalleryEntity.toDomain(): PersonalGalleryItem = PersonalGalleryItem(
+    id = id,
+    userId = userId,
+    title = title,
+    localFilePath = localFilePath,
+    mimeType = mimeType,
+    fileSizeBytes = fileSizeBytes,
+    category = DocumentCategory.fromRaw(category),
+    ocrText = ocrText,
+    createdAtMillis = createdAtMillis,
+)
+
+fun PersonalGalleryItem.toEntity(): PersonalGalleryEntity = PersonalGalleryEntity(
+    id = id,
+    userId = userId,
+    title = title,
+    localFilePath = localFilePath,
+    mimeType = mimeType,
+    fileSizeBytes = fileSizeBytes,
+    category = category.name,
+    ocrText = ocrText,
+    createdAtMillis = createdAtMillis,
+)
+
+fun SuggestedDocumentEntity.toDomain(): SuggestedDocument = SuggestedDocument(
+    id = id,
+    userId = userId,
+    sourceUri = sourceUri,
+    fileName = fileName,
+    mimeType = mimeType,
+    fileSizeBytes = fileSizeBytes,
+    detectedCategory = DocumentCategory.fromRaw(detectedCategory),
+    suggestedTitle = suggestedTitle,
+    confidence = confidence,
+    detectedIssuer = detectedIssuer,
+    state = SuggestionState.fromRaw(state),
+    foundAtMillis = foundAtMillis,
+)
+
+fun SuggestedDocument.toEntity(): SuggestedDocumentEntity = SuggestedDocumentEntity(
+    id = id,
+    userId = userId,
+    sourceUri = sourceUri,
+    fileName = fileName,
+    mimeType = mimeType,
+    fileSizeBytes = fileSizeBytes,
+    detectedCategory = detectedCategory.name,
+    suggestedTitle = suggestedTitle,
+    confidence = confidence,
+    detectedIssuer = detectedIssuer,
+    state = state.name,
+    foundAtMillis = foundAtMillis,
 )
 
 @Dao
@@ -119,17 +210,94 @@ interface VaultDocumentDao {
     suspend fun clearForUser(userId: String)
 }
 
+@Dao
+interface PersonalGalleryDao {
+    @Query("SELECT * FROM personal_gallery WHERE userId = :userId ORDER BY createdAtMillis DESC")
+    fun observeGallery(userId: String): Flow<List<PersonalGalleryEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: PersonalGalleryEntity)
+
+    @Query("DELETE FROM personal_gallery WHERE userId = :userId AND id = :itemId")
+    suspend fun deleteById(userId: String, itemId: String)
+}
+
+@Dao
+interface SuggestedDocumentDao {
+    @Query("SELECT * FROM suggested_documents WHERE userId = :userId AND state = 'PENDING' ORDER BY foundAtMillis DESC")
+    fun observePending(userId: String): Flow<List<SuggestedDocumentEntity>>
+
+    @Query("SELECT * FROM suggested_documents WHERE userId = :userId AND id = :suggestionId LIMIT 1")
+    suspend fun getById(userId: String, suggestionId: String): SuggestedDocumentEntity?
+
+    @Query("SELECT sourceUri FROM suggested_documents WHERE userId = :userId")
+    suspend fun getKnownUris(userId: String): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: SuggestedDocumentEntity)
+
+    @Query("UPDATE suggested_documents SET state = :state WHERE userId = :userId AND id = :suggestionId")
+    suspend fun updateState(userId: String, suggestionId: String, state: String)
+}
+
 @Database(
-    entities = [VaultDocumentEntity::class],
-    version = 1,
+    entities = [
+        VaultDocumentEntity::class,
+        PersonalGalleryEntity::class,
+        SuggestedDocumentEntity::class,
+    ],
+    version = 2,
     exportSchema = false,
 )
 abstract class CareerVaultDatabase : RoomDatabase() {
     abstract fun vaultDocumentDao(): VaultDocumentDao
+    abstract fun personalGalleryDao(): PersonalGalleryDao
+    abstract fun suggestedDocumentDao(): SuggestedDocumentDao
 
     companion object {
         @Volatile
         private var INSTANCE: CareerVaultDatabase? = null
+
+        // Non-destructive migration so users NEVER lose previously uploaded documents.
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE vault_documents ADD COLUMN ocrText TEXT")
+                db.execSQL("ALTER TABLE vault_documents ADD COLUMN maskedNumber TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS personal_gallery (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        localFilePath TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        category TEXT NOT NULL,
+                        ocrText TEXT,
+                        createdAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS suggested_documents (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        sourceUri TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        mimeType TEXT NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        detectedCategory TEXT NOT NULL,
+                        suggestedTitle TEXT NOT NULL,
+                        confidence REAL NOT NULL,
+                        detectedIssuer TEXT,
+                        state TEXT NOT NULL,
+                        foundAtMillis INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun getInstance(context: Context): CareerVaultDatabase {
             return INSTANCE ?: synchronized(this) {
@@ -137,7 +305,7 @@ abstract class CareerVaultDatabase : RoomDatabase() {
                     context.applicationContext,
                     CareerVaultDatabase::class.java,
                     "career_vault.db",
-                ).fallbackToDestructiveMigration(dropAllTables = true)
+                ).addMigrations(MIGRATION_1_2)
                     .build()
                     .also { INSTANCE = it }
             }

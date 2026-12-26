@@ -237,4 +237,13 @@ test("Optional fields may be omitted cleanly when null keys are stripped", async
       updatedAt: ts,
     })
   );
+
+  // Verify Aadhaar, PAN Card, Marksheet, and Passport categories are accepted
+  for (const cat of ["AADHAAR", "PAN_CARD", "MARKSHEET", "PASSPORT", "ID_PROOF"]) {
+    await assertSucceeds(
+      aliceDb.collection("users").doc(ALICE_UID).collection("documents").doc(`doc_${cat.toLowerCase()}`).set(
+        validDocPayload(ALICE_UID, { category: cat, title: `${cat} Document` })
+      )
+    );
+  }
 });

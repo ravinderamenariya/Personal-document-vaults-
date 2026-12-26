@@ -2,6 +2,7 @@ package com.example.data
 
 import android.net.Uri
 import android.util.Log
+import com.example.ai.OnDeviceDocumentAi
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -22,7 +23,10 @@ import java.util.UUID
 class VaultRepository(
     private val db: FirebaseFirestore,
     private val dao: VaultDocumentDao,
+    private val galleryDao: PersonalGalleryDao,
+    private val suggestionDao: SuggestedDocumentDao,
     val fileStore: DocumentFileStore,
+    val documentAi: OnDeviceDocumentAi,
     private val auth: FirebaseAuth = Firebase.auth,
 ) {
     private fun requireUserId(expectedUserId: String): String {
@@ -40,6 +44,105 @@ class VaultRepository(
 
     fun observeLocalDocuments(userId: String): Flow<List<VaultDocument>> =
         dao.observeDocuments(userId).map { list -> list.map { it.toDomain() } }
+
+    fun observeGalleryItems(userId: String): Flow<List<PersonalGalleryItem>> =
+        galleryDao.observeGallery(userId).map { list -> list.map { it.toDomain() } }
+
+    fun observePendingSuggestions(userId: String): Flow<List<SuggestedDocument>> =
+        suggestionDao.observePending(userId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun getKnownDocumentAndSuggestionUris(userId: String): Set<String> {
+        val docUris = dao.getAllForUser(userId).mapNotNull { it.sourceUri }
+        val sugUris = suggestionDao.getKnownUris(userId)
+        return (docUris + sugUris).toSet()
+    }
+
+    suspend fun saveSuggestion(suggestion: SuggestedDocument) {
+        suggestionDao.upsert(suggestion.toEntity())
+    }
+
+    suspend fun ignoreSuggestion(userId: String, suggestionId: String) {
+        suggestionDao.updateState(userId, suggestionId, SuggestionState.IGNORED.name)
+    }
+
+    suspend fun approveSuggestionById(userId: String, suggestionId: String): Result<VaultDocument> {
+        val entity = suggestionDao.getById(userId, suggestionId)
+            ?: return Result.failure(IllegalStateException("Suggestion no longer exists."))
+        val suggestion = entity.toDomain()
+        val uri = Uri.parse(suggestion.sourceUri)
+        val imported = fileStore.importFromSafUri(uri, generateSafeDocId())
+            .getOrElse { return Result.failure(it) }
+        val ai = documentAi.analyzeLocalFile(imported.localFilePath, imported.fileName, imported.mimeType)
+        val draft = VaultDraft(
+            id = imported.docId,
+            title = ai.suggestedTitle.ifBlank { suggestion.suggestedTitle },
+            category = ai.category,
+            fileName = imported.fileName,
+            mimeType = imported.mimeType,
+            fileSizeBytes = imported.fileSizeBytes,
+            localFilePath = imported.localFilePath,
+            sourceUri = imported.sourceUri,
+            issuer = ai.issuer ?: suggestion.detectedIssuer.orEmpty(),
+            tagsInput = ai.tags.joinToString(", "),
+            issuedDate = ai.issuedDate.orEmpty(),
+            ocrText = ai.extractedText,
+            maskedNumber = ai.maskedNumber,
+            aiConfidence = ai.confidence,
+        )
+        suggestionDao.updateState(userId, suggestionId, SuggestionState.APPROVED.name)
+        return createDocument(userId, draft)
+    }
+
+    suspend fun importGalleryPhoto(userId: String, uri: Uri): Result<PersonalGalleryItem> {
+        val itemId = "gal_${UUID.randomUUID().toString().replace("-", "").take(22)}"
+        val imported = fileStore.importToPersonalGallery(uri, itemId)
+            .getOrElse { return Result.failure(it) }
+        // Run 100% on-device AI analysis strictly locally
+        val ai = documentAi.analyzeLocalFile(imported.localFilePath, imported.fileName, imported.mimeType)
+        val item = PersonalGalleryItem(
+            id = itemId,
+            userId = userId,
+            title = ai.suggestedTitle.ifBlank { imported.fileName.substringBeforeLast('.') }.take(120),
+            localFilePath = imported.localFilePath,
+            mimeType = imported.mimeType,
+            fileSizeBytes = imported.fileSizeBytes,
+            category = ai.category,
+            ocrText = ai.extractedText.ifBlank { null },
+            createdAtMillis = System.currentTimeMillis(),
+        )
+        galleryDao.upsert(item.toEntity())
+        return Result.success(item)
+    }
+
+    suspend fun deleteGalleryItem(userId: String, item: PersonalGalleryItem) {
+        fileStore.deleteLocalCopy(item.localFilePath)
+        galleryDao.deleteById(userId, item.id)
+    }
+
+    suspend fun promoteGalleryItemToVault(userId: String, item: PersonalGalleryItem): Result<VaultDocument> {
+        val ai = documentAi.analyzeLocalFile(item.localFilePath, item.title, item.mimeType)
+        val docId = generateSafeDocId()
+        val copiedUri = fileStore.resolveLocalFileUri(item.localFilePath)
+        val imported = if (copiedUri != null) {
+            fileStore.importFromSafUri(copiedUri, docId).getOrNull()
+        } else null
+        val draft = VaultDraft(
+            id = docId,
+            title = ai.suggestedTitle.ifBlank { item.title },
+            category = ai.category,
+            fileName = imported?.fileName ?: "${item.title}.jpg",
+            mimeType = item.mimeType,
+            fileSizeBytes = item.fileSizeBytes,
+            localFilePath = imported?.localFilePath ?: item.localFilePath,
+            issuer = ai.issuer.orEmpty(),
+            tagsInput = ai.tags.joinToString(", "),
+            issuedDate = ai.issuedDate.orEmpty(),
+            ocrText = ai.extractedText.ifBlank { item.ocrText },
+            maskedNumber = ai.maskedNumber,
+            aiConfidence = ai.confidence,
+        )
+        return createDocument(userId, draft)
+    }
 
     fun observeRemoteDocuments(userId: String): Flow<List<VaultDocument>> = flow {
         val uid = requireUserId(userId)
@@ -79,9 +182,7 @@ class VaultRepository(
                             UserProfile::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
                         )
-                    } else {
-                        null
-                    }
+                    } else null
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -104,11 +205,10 @@ class VaultRepository(
 
         val toUpsert = remoteDocs.mapNotNull { remote ->
             val existingLocal = localById[remote.id]
-            // Preserve pending local mutations until sync completes.
             if (existingLocal != null && existingLocal.syncState != SyncState.SYNCED.name) {
                 null
             } else {
-                // Keep device-local file path if this device owns the cached copy.
+                // Always preserve strictly-local on-device OCR text, masked number & file path!
                 val preservedLocalPath = existingLocal?.localFilePath?.takeIf { it.isNotBlank() }
                     ?: remote.localFilePath
                 remote.copy(
@@ -116,6 +216,8 @@ class VaultRepository(
                     syncState = SyncState.SYNCED,
                     lastError = null,
                     hasRemoteRecord = true,
+                    ocrText = existingLocal?.ocrText,
+                    maskedNumber = existingLocal?.maskedNumber,
                 ).toEntity()
             }
         }
@@ -124,7 +226,6 @@ class VaultRepository(
             dao.upsertAll(toUpsert)
         }
 
-        // Remove synced records that were deleted remotely on another device.
         for (local in localRows) {
             if (local.syncState == SyncState.SYNCED.name &&
                 local.hasRemoteRecord &&
@@ -136,9 +237,16 @@ class VaultRepository(
         }
     }
 
-    suspend fun importFileForDraft(uri: Uri): Result<ImportedFileInfo> {
+    suspend fun importAndAnalyzeFile(uri: Uri): Result<Pair<ImportedFileInfo, AiAnalysisResult>> {
         val docId = generateSafeDocId()
-        return fileStore.importFromSafUri(uri, docId)
+        val imported = fileStore.importFromSafUri(uri, docId)
+            .getOrElse { return Result.failure(it) }
+        val aiResult = documentAi.analyzeLocalFile(
+            localFilePath = imported.localFilePath,
+            fileName = imported.fileName,
+            mimeType = imported.mimeType,
+        )
+        return Result.success(imported to aiResult)
     }
 
     suspend fun createDocument(userId: String, draft: VaultDraft): Result<VaultDocument> {
@@ -171,16 +279,15 @@ class VaultRepository(
             createdAtMillis = now,
             updatedAtMillis = now,
             hasRemoteRecord = false,
+            ocrText = draft.ocrText,
+            maskedNumber = draft.maskedNumber,
         )
 
-        // Save to Room immediately for instant offline-first responsiveness.
         dao.upsert(localDoc.toEntity())
-
         val syncResult = pushCreateToFirestore(localDoc)
         return if (syncResult.isSuccess) {
             Result.success(localDoc.copy(syncState = SyncState.SYNCED, hasRemoteRecord = true))
         } else {
-            // Kept safely in Room as PENDING_UPLOAD so user never loses work.
             Result.success(localDoc.copy(syncState = SyncState.ERROR, lastError = syncResult.exceptionOrNull()?.message))
         }
     }
@@ -209,6 +316,8 @@ class VaultRepository(
             syncState = SyncState.PENDING_UPLOAD,
             lastError = null,
             updatedAtMillis = now,
+            ocrText = draft.ocrText ?: existing.ocrText,
+            maskedNumber = draft.maskedNumber ?: existing.maskedNumber,
         )
 
         dao.upsert(updatedLocal.toEntity())
@@ -238,12 +347,8 @@ class VaultRepository(
         return try {
             val uid = requireUserId(userId)
             documentsCollection(uid).document(doc.id)
-                .update(
-                    mapOf(
-                        "pinned" to newPinned,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                .update(mapOf("pinned" to newPinned, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             dao.upsert(updatedLocal.copy(syncState = SyncState.SYNCED, lastError = null).toEntity())
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -277,12 +382,8 @@ class VaultRepository(
         return try {
             val uid = requireUserId(userId)
             documentsCollection(uid).document(doc.id)
-                .update(
-                    mapOf(
-                        "credentialStatus" to status.name,
-                        "updatedAt" to FieldValue.serverTimestamp(),
-                    )
-                ).await()
+                .update(mapOf("credentialStatus" to status.name, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
             dao.upsert(updatedLocal.copy(syncState = SyncState.SYNCED, lastError = null).toEntity())
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -333,11 +434,8 @@ class VaultRepository(
                 }
                 SyncState.SYNCED -> Result.success(Unit)
             }
-            if (result.isSuccess) {
-                syncedCount++
-            } else {
-                lastFailure = (result.exceptionOrNull() as? Exception) ?: lastFailure
-            }
+            if (result.isSuccess) syncedCount++
+            else lastFailure = (result.exceptionOrNull() as? Exception) ?: lastFailure
         }
         return if (lastFailure != null && syncedCount == 0 && pending.isNotEmpty()) {
             Result.failure(lastFailure)
@@ -425,6 +523,8 @@ class VaultRepository(
         val path = "users/${doc.userId}/documents/${doc.id}"
         return try {
             val uid = requireUserId(doc.userId)
+            // NOTE: ocrText and maskedNumber are intentionally EXCLUDED from Firestore payload
+            // so sensitive document content stays strictly on-device!
             val payload = doc.toFirestoreCreateMap(uid)
             documentsCollection(uid).document(doc.id).set(payload).await()
             dao.upsert(
@@ -466,7 +566,7 @@ class VaultRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Update failed, checking if remote document needs create", e)
+            Log.w(TAG, "Update failed for doc ${doc.id}", e)
             handleFirestoreError(e, OperationType.UPDATE, path)
             dao.upsert(
                 doc.copy(

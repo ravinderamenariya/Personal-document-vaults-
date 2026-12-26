@@ -40,7 +40,7 @@
     },
     "VaultDocument": {
       "title": "VaultDocument",
-      "description": "Career document metadata record synced between local Room cache and Firestore.",
+      "description": "Career & ID document metadata record synced between local Room cache and Firestore. Sensitive OCR text and raw ID numbers remain strictly on-device in Room.",
       "type": "object",
       "properties": {
         "userId": {
@@ -53,8 +53,8 @@
         },
         "category": {
           "type": "string",
-          "enum": ["RESUME", "CERTIFICATE", "COVER_LETTER", "OFFER_LETTER", "TRANSCRIPT", "PORTFOLIO", "OTHER"],
-          "description": "Career document category."
+          "enum": ["AADHAAR", "PAN_CARD", "MARKSHEET", "PASSPORT", "ID_PROOF", "RESUME", "CERTIFICATE", "COVER_LETTER", "OFFER_LETTER", "TRANSCRIPT", "PORTFOLIO", "OTHER"],
+          "description": "Career or identity document category."
         },
         "fileName": {
           "type": "string",
@@ -126,7 +126,7 @@
     },
     "/users/{userId}/documents/{documentId}": {
       "schema": { "$ref": "#/entities/VaultDocument" },
-      "description": "Owner-only synced career document metadata records."
+      "description": "Owner-only synced career document metadata records (sensitive OCR stays local)."
     }
   }
 }

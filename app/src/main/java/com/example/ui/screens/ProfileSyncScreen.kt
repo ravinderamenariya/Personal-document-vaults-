@@ -21,7 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -32,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +66,15 @@ fun ProfileSyncScreen(
     syncStatus: GlobalSyncStatus,
     lastSyncedMillis: Long?,
     isSaving: Boolean,
+    isPinEnabled: Boolean,
+    watchFolderUri: String?,
+    autoScanEnabled: Boolean,
+    isScanningFolder: Boolean,
+    onSetupPinClick: () -> Unit,
+    onDisablePinClick: () -> Unit,
+    onPickWatchFolderClick: () -> Unit,
+    onToggleAutoScan: (Boolean) -> Unit,
+    onScanFolderNowClick: () -> Unit,
     onSaveProfile: (displayName: String, targetRole: String, headline: String) -> Unit,
     onSyncNow: () -> Unit,
     onSignOut: () -> Unit,
@@ -93,7 +106,7 @@ fun ProfileSyncScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "Profile & Sync",
+                text = "Profile, Security & Sync",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onBackground,
             )
@@ -159,6 +172,134 @@ fun ProfileSyncScreen(
                 }
             }
 
+            // App PIN Lock Card
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "App PIN Lock",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    Text(
+                        text = if (isPinEnabled) "PIN Lock is active. Protects Career Vault & Private Gallery with salted SHA-256 verification."
+                        else "Set a 4-digit PIN to lock your Aadhaar, PAN, documents, and Personal Gallery.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = onSetupPinClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("setup_pin_button"),
+                        ) {
+                            Text(if (isPinEnabled) "Change PIN" else "Enable App PIN")
+                        }
+                        if (isPinEnabled) {
+                            OutlinedButton(
+                                onClick = onDisablePinClick,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("disable_pin_button"),
+                            ) {
+                                Text("Disable")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Auto-Detect Folder Watcher Card (Play-Policy Compliant SAF Tree)
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Auto-Detect Folder Watcher",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                    Text(
+                        text = if (watchFolderUri != null) {
+                            "Folder connected. On-device AI scans for Aadhaar, PAN, Marksheets, Certificates & PDFs and sends a confirmation notification before adding."
+                        } else {
+                            "Choose a folder (e.g. Downloads, Pictures, or a Drive folder in Android's picker) so the app can detect new documents and ask before adding."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (watchFolderUri != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Periodic Background Scan", style = MaterialTheme.typography.bodyMedium)
+                            Switch(
+                                checked = autoScanEnabled,
+                                onCheckedChange = onToggleAutoScan,
+                                modifier = Modifier.testTag("auto_scan_switch"),
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedButton(
+                            onClick = onPickWatchFolderClick,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pick_watch_folder_button"),
+                        ) {
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (watchFolderUri != null) "Change Folder" else "Connect Folder")
+                        }
+                        if (watchFolderUri != null) {
+                            Button(
+                                onClick = onScanFolderNowClick,
+                                enabled = !isScanningFolder,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("scan_now_button"),
+                            ) {
+                                Text(if (isScanningFolder) "Scanning…" else "Scan Now")
+                            }
+                        }
+                    }
+                }
+            }
+
             Card(
                 shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -178,10 +319,7 @@ fun ProfileSyncScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Cloud Sync & Local Cache",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(text = "Cloud Sync & Local Cache", style = MaterialTheme.typography.titleMedium)
                     }
                     SyncStatRow("Local Room Records", summary.totalCount.toString())
                     SyncStatRow("Synced to Firestore", summary.syncedCount.toString())
@@ -198,11 +336,7 @@ fun ProfileSyncScreen(
                             .fillMaxWidth()
                             .testTag("profile_sync_now_button"),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             if (syncStatus == GlobalSyncStatus.SYNCING) stringResource(R.string.sync_status_syncing)
@@ -223,10 +357,7 @@ fun ProfileSyncScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = "Career Profile",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(text = "Career Profile", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it.take(100) },
@@ -268,10 +399,7 @@ fun ProfileSyncScreen(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
+                Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
                     Icon(
                         imageVector = Icons.Rounded.Info,
                         contentDescription = null,
@@ -281,12 +409,12 @@ fun ProfileSyncScreen(
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = stringResource(R.string.storage_note_title),
+                            text = "Privacy-First On-Device AI & APK Builds",
                             style = MaterialTheme.typography.titleSmall,
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = stringResource(R.string.storage_note_body),
+                            text = "On-device ML Kit OCR, document classification, and AI chat run strictly offline on your phone — raw IDs and OCR text are never uploaded to any cloud AI. GitHub Actions workflow (.github/workflows/build-apk.yml) is included so pushing to GitHub automatically builds downloadable APKs.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

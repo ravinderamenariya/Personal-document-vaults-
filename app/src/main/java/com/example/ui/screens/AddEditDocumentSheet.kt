@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,6 +90,33 @@ fun AddEditDocumentSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
+            if (!isEditing && initialDraft.aiConfidence > 0.25f) {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        val pct = (initialDraft.aiConfidence * 100).toInt().coerceIn(30, 99)
+                        Text(
+                            text = "On-Device AI detected: ${initialDraft.category.displayLabel} ($pct% match · Zero cloud upload)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
+
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(14.dp),
@@ -112,8 +140,17 @@ fun AddEditDocumentSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val meta = buildString {
+                            append(initialDraft.mimeType)
+                            append(" · ")
+                            append(formatFileSize(initialDraft.fileSizeBytes))
+                            if (!initialDraft.maskedNumber.isNullOrBlank()) {
+                                append(" · ")
+                                append(initialDraft.maskedNumber)
+                            }
+                        }
                         Text(
-                            text = "${initialDraft.mimeType} · ${formatFileSize(initialDraft.fileSizeBytes)}",
+                            text = meta,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -131,9 +168,7 @@ fun AddEditDocumentSheet(
                 },
                 label = { Text("Document Title *") },
                 isError = titleError != null,
-                supportingText = {
-                    Text(titleError ?: "${title.length}/120")
-                },
+                supportingText = { Text(titleError ?: "${title.length}/120") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -162,7 +197,7 @@ fun AddEditDocumentSheet(
             OutlinedTextField(
                 value = issuer,
                 onValueChange = { issuer = it.take(120) },
-                label = { Text("Issuer / Company (optional)") },
+                label = { Text("Issuer / Company / Board") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -210,7 +245,7 @@ fun AddEditDocumentSheet(
                 value = tagsInput,
                 onValueChange = { tagsInput = it.take(200) },
                 label = { Text("Tags (comma separated, max 10)") },
-                placeholder = { Text("kotlin, android, aws") },
+                placeholder = { Text("aadhaar, 10th, kotlin") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -238,10 +273,7 @@ fun AddEditDocumentSheet(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Pin to Quick Access",
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    Text(text = "Pin to Quick Access", style = MaterialTheme.typography.bodyLarge)
                 }
                 Switch(
                     checked = pinned,

@@ -20,8 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Grading
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.WorkOutline
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.MailOutline
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Sync
@@ -49,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -88,6 +94,11 @@ import java.util.Date
 import java.util.Locale
 
 fun categoryIcon(category: DocumentCategory): ImageVector = when (category) {
+    DocumentCategory.AADHAAR -> Icons.Outlined.Fingerprint
+    DocumentCategory.PAN_CARD -> Icons.Outlined.CreditCard
+    DocumentCategory.MARKSHEET -> Icons.Outlined.Grading
+    DocumentCategory.PASSPORT -> Icons.Rounded.Flight
+    DocumentCategory.ID_PROOF -> Icons.Outlined.Badge
     DocumentCategory.RESUME -> Icons.Outlined.Description
     DocumentCategory.CERTIFICATE -> Icons.Outlined.WorkspacePremium
     DocumentCategory.COVER_LETTER -> Icons.Rounded.MailOutline
@@ -98,6 +109,11 @@ fun categoryIcon(category: DocumentCategory): ImageVector = when (category) {
 }
 
 fun categoryColor(category: DocumentCategory): Color = when (category) {
+    DocumentCategory.AADHAAR -> Color(0xFF0284C7)
+    DocumentCategory.PAN_CARD -> Color(0xFF2563EB)
+    DocumentCategory.MARKSHEET -> Color(0xFFD97706)
+    DocumentCategory.PASSPORT -> Color(0xFF0F766E)
+    DocumentCategory.ID_PROOF -> Color(0xFF6366F1)
     DocumentCategory.RESUME -> CatResume
     DocumentCategory.CERTIFICATE -> CatCertificate
     DocumentCategory.COVER_LETTER -> CatCoverLetter
@@ -119,14 +135,21 @@ fun VaultHeroCard(
     } else {
         null
     }
+    val (parallaxX, parallaxY) = rememberParallaxTilt(maxDegrees = 5f)
 
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = VaultNavy),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(148.dp),
+            .height(152.dp)
+            .graphicsLayer {
+                rotationX = parallaxX
+                rotationY = parallaxY
+                cameraDistance = 14f * density
+            }
+            .interactive3DTilt(maxTiltDegrees = 6f),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             AsyncImage(
@@ -307,6 +330,7 @@ fun DocumentCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier
             .fillMaxWidth()
+            .interactive3DTilt(maxTiltDegrees = 4f)
             .clickable(onClick = onClick)
             .testTag("document_card_${document.id}"),
     ) {
@@ -344,7 +368,10 @@ fun DocumentCard(
                 Spacer(Modifier.height(2.dp))
                 val subtitle = buildString {
                     append(document.category.displayLabel)
-                    if (!document.issuer.isNullOrBlank()) {
+                    if (!document.maskedNumber.isNullOrBlank()) {
+                        append(" · ")
+                        append(document.maskedNumber)
+                    } else if (!document.issuer.isNullOrBlank()) {
                         append(" · ")
                         append(document.issuer)
                     }

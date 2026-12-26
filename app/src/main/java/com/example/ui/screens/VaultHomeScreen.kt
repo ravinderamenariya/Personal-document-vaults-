@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,13 +20,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -39,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DocumentCategory
+import com.example.data.SuggestedDocument
 import com.example.data.VaultDocument
 import com.example.ui.GlobalSyncStatus
 import com.example.ui.VaultUiSummary
@@ -52,13 +62,18 @@ fun VaultHomeScreen(
     ownerName: String,
     documents: List<VaultDocument>,
     allDocumentsCount: Int,
+    pendingSuggestions: List<SuggestedDocument>,
     summary: VaultUiSummary,
     syncStatus: GlobalSyncStatus,
+    isAnalyzing: Boolean,
     searchQuery: String,
     selectedCategory: DocumentCategory?,
     onSearchChange: (String) -> Unit,
     onSelectCategory: (DocumentCategory?) -> Unit,
     onSyncClick: () -> Unit,
+    onScanFolderClick: () -> Unit,
+    onApproveSuggestion: (SuggestedDocument) -> Unit,
+    onIgnoreSuggestion: (SuggestedDocument) -> Unit,
     onAddDocumentClick: () -> Unit,
     onOpenDocument: (VaultDocument) -> Unit,
     onTogglePin: (VaultDocument) -> Unit,
@@ -80,7 +95,7 @@ fun VaultHomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                        .padding(start = 16.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -96,6 +111,16 @@ fun VaultHomeScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    IconButton(
+                        onClick = onScanFolderClick,
+                        modifier = Modifier.testTag("scan_folder_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DocumentScanner,
+                            contentDescription = "Scan watch folder for documents",
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                     Surface(
@@ -115,12 +140,88 @@ fun VaultHomeScreen(
             }
 
             item {
+                AnimatedVisibility(visible = isAnalyzing) {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            text = "On-Device AI scanning document locally…",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+
+            item {
                 VaultHeroCard(
                     summary = summary,
                     syncStatus = syncStatus,
                     onSyncClick = onSyncClick,
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
+            }
+
+            if (pendingSuggestions.isNotEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Detected Documents (${pendingSuggestions.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                        pendingSuggestions.take(3).forEach { sug ->
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                ) {
+                                    Text(
+                                        text = sug.suggestedTitle,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${sug.detectedCategory.displayLabel} · ${sug.fileName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Button(
+                                            onClick = { onApproveSuggestion(sug) },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("Approve & Add") }
+                                        OutlinedButton(
+                                            onClick = { onIgnoreSuggestion(sug) },
+                                            modifier = Modifier.weight(1f),
+                                        ) { Text("Ignore") }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item {
@@ -173,7 +274,7 @@ fun VaultHomeScreen(
                 item {
                     EmptyVaultState(
                         title = stringResource(R.string.empty_vault_title),
-                        subtitle = stringResource(R.string.empty_vault_subtitle),
+                        subtitle = "Tap Add Document to import Aadhaar, PAN, Marksheet, Certificates, or Resumes (multi-select supported!).",
                         showIllustration = true,
                     )
                 }

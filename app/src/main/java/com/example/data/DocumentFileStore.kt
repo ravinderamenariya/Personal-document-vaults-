@@ -29,12 +29,27 @@ class DocumentFileStore(private val context: Context) {
             if (!exists()) mkdirs()
         }
 
+    private val galleryDir: File
+        get() = File(appContext.filesDir, "vault_gallery").apply {
+            if (!exists()) mkdirs()
+        }
+
     suspend fun importFromSafUri(
         uri: Uri,
         docId: String,
+    ): Result<ImportedFileInfo> = importIntoDirectory(uri, docId, vaultDir)
+
+    suspend fun importToPersonalGallery(
+        uri: Uri,
+        itemId: String,
+    ): Result<ImportedFileInfo> = importIntoDirectory(uri, itemId, galleryDir)
+
+    private suspend fun importIntoDirectory(
+        uri: Uri,
+        id: String,
+        targetDir: File,
     ): Result<ImportedFileInfo> = withContext(Dispatchers.IO) {
         try {
-            // Attempt persistable read permission for SAF URIs that support it.
             try {
                 appContext.contentResolver.takePersistableUriPermission(
                     uri,
@@ -67,7 +82,7 @@ class DocumentFileStore(private val context: Context) {
 
             val mimeType = (appContext.contentResolver.getType(uri) ?: "application/octet-stream").take(120)
             val safeName = displayName.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(120).ifBlank { "file" }
-            val destination = File(vaultDir, "${docId}_$safeName")
+            val destination = File(targetDir, "${id}_$safeName")
 
             val copiedBytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(destination).use { output ->
@@ -83,7 +98,7 @@ class DocumentFileStore(private val context: Context) {
 
             Result.success(
                 ImportedFileInfo(
-                    docId = docId,
+                    docId = id,
                     fileName = displayName.ifBlank { safeName }.take(200),
                     mimeType = mimeType,
                     fileSizeBytes = finalSize,
@@ -92,7 +107,7 @@ class DocumentFileStore(private val context: Context) {
                 )
             )
         } catch (e: Exception) {
-            Log.e(TAG, "Failed importing SAF document", e)
+            Log.e(TAG, "Failed importing file", e)
             Result.failure(e)
         }
     }
@@ -109,23 +124,24 @@ class DocumentFileStore(private val context: Context) {
         }
     }
 
-    fun resolveViewableUri(doc: VaultDocument): Uri? {
-        val localPath = doc.localFilePath
-        if (!localPath.isNullOrBlank()) {
-            val file = File(localPath)
-            if (file.exists()) {
-                return try {
-                    FileProvider.getUriForFile(
-                        appContext,
-                        "${appContext.packageName}.fileprovider",
-                        file,
-                    )
-                } catch (e: IllegalArgumentException) {
-                    Log.w(TAG, "FileProvider could not resolve local file", e)
-                    null
-                }
-            }
+    fun resolveLocalFileUri(localFilePath: String?): Uri? {
+        if (localFilePath.isNullOrBlank()) return null
+        val file = File(localFilePath)
+        if (!file.exists()) return null
+        return try {
+            FileProvider.getUriForFile(
+                appContext,
+                "${appContext.packageName}.fileprovider",
+                file,
+            )
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "FileProvider could not resolve local file", e)
+            null
         }
+    }
+
+    fun resolveViewableUri(doc: VaultDocument): Uri? {
+        resolveLocalFileUri(doc.localFilePath)?.let { return it }
         return doc.sourceUri?.let { raw ->
             try {
                 Uri.parse(raw)
@@ -155,13 +171,23 @@ class DocumentFileStore(private val context: Context) {
     fun shareDocument(doc: VaultDocument): Result<Unit> {
         val uri = resolveViewableUri(doc)
             ?: return Result.failure(IllegalStateException("File copy not found on this device."))
+        return shareUri(uri, doc.mimeType, doc.title)
+    }
+
+    fun shareGalleryItem(item: PersonalGalleryItem): Result<Unit> {
+        val uri = resolveLocalFileUri(item.localFilePath)
+            ?: return Result.failure(IllegalStateException("Private image not found on this device."))
+        return shareUri(uri, item.mimeType, item.title)
+    }
+
+    private fun shareUri(uri: Uri, mimeType: String, title: String): Result<Unit> {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = doc.mimeType.ifBlank { "*/*" }
+            type = mimeType.ifBlank { "*/*" }
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, doc.title)
+            putExtra(Intent.EXTRA_SUBJECT, title)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(sendIntent, "Share ${doc.title}").apply {
+        val chooser = Intent.createChooser(sendIntent, "Share $title").apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return try {

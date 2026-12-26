@@ -299,12 +299,41 @@ fun DocumentDetailScreen(
                             MetaRow("Expires", document.expiryDate)
                         }
                         MetaRow("Updated", formatTimestampShort(document.updatedAtMillis))
+                        if (!document.maskedNumber.isNullOrBlank()) {
+                            MetaRow("ID Number (Local)", document.maskedNumber)
+                        }
                         MetaRow(
                             "Local Copy",
                             if (!document.localFilePath.isNullOrBlank()) "Stored offline" else "Metadata only",
                         )
                         if (!document.lastError.isNullOrBlank()) {
                             MetaRow("Last Sync Note", document.lastError)
+                        }
+                    }
+                }
+
+                if (!document.ocrText.isNullOrBlank()) {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "On-Device OCR Text (Never Uploaded)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                            Text(
+                                text = document.ocrText.take(450),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
